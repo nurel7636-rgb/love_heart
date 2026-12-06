@@ -1,0 +1,225 @@
+# -*- coding: utf-8 -*-
+# Сердце из слов "я люблю тебя" на разных языках.
+# Запуск: Pydroid 3 (Android) или обычный Python с tkinter. Больше ничего не нужно.
+import math
+import random
+import time
+import tkinter as tk
+from tkinter import font as tkfont
+
+PHRASES = [
+    "I love you", "Te amo", "Je t'aime", "Ich liebe dich", "Ti amo",
+    "Eu te amo", "Я тебя люблю", "Я тебе кохаю", "Kocham cię",
+    "Seni seviyorum", "Мен сени сүйөм", "Мен сені сүйемін", "Seni sevaman",
+    "사랑해", "愛してる", "我爱你", "Σ'αγαπώ", "ฉันรักเธอ", "Anh yêu em",
+    "Aku cinta kamu", "Ik hou van jou", "Jag älskar dig", "Rakastan sinua",
+    "Miluji tě", "Te iubesc", "Szeretlek", "Mahal kita", "Nakupenda",
+    "Elsker deg", "Jeg elsker dig", "Volim te", "Ман туро дӯст медорам",
+    "მიყვარხარ", "Ես քեզ սիրում եմ", "मुझे तुमसे प्यार है", "أحبك",
+    "אני אוהב אותך", "دوستت دارم", "আমি তোমাকে ভালোবাসি",
+]
+
+BG = "#050204"
+FLASH = (255, 225, 232)
+
+
+# ---------- геометрия сердца ----------
+def heart_poly(cx, cy, kx, ky, n=500):
+    pts = []
+    for i in range(n):
+        t = 2 * math.pi * i / n
+        x = 16 * math.sin(t) ** 3
+        y = -(13 * math.cos(t) - 5 * math.cos(2 * t)
+              - 2 * math.cos(3 * t) - math.cos(4 * t))
+        pts.append((cx + x * kx, cy + (y - 2.5) * ky))
+    return pts
+
+
+def spans(poly, y):
+    """Отрезки по горизонтали, которые лежат внутри сердца на высоте y."""
+    xs = []
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y):
+            xs.append(x1 + (y - y1) * (x2 - x1) / (y2 - y1))
+    xs.sort()
+    return [(xs[i], xs[i + 1]) for i in range(0, len(xs) - 1, 2)]
+
+
+def intersect(a, b):
+    out = []
+    for l1, r1 in a:
+        for l2, r2 in b:
+            l, r = max(l1, l2), min(r1, r2)
+            if r - l > 0:
+                out.append((l, r))
+    return out
+
+
+def layout(width, height, measure, fs, seed=7):
+    """Строит строки слов, плотно заполняющие сердце.
+    Возвращает список (текст, x, y, (r, g, b))."""
+    rnd = random.Random(seed)
+    kx = width * 0.97 / 32
+    ky = min(kx * 1.6, height * 0.97 / 29)
+    cx, cy = width / 2, height / 2
+    poly = heart_poly(cx, cy, kx, ky)
+
+    order = PHRASES[:]
+    rnd.shuffle(order)
+    lh = fs * 1.28
+    gap = fs * 0.55
+    top = cy + (-12 - 2.5) * ky
+    bottom = cy + (17 - 2.5) * ky
+
+    words = []
+    y = top + lh * 0.6
+    while y < bottom - lh * 0.3:
+        h = lh * 0.46
+        sp = intersect(intersect(spans(poly, y - h), spans(poly, y)),
+                       spans(poly, y + h))
+        for l, r in sp:
+            l += fs * 0.15
+            r -= fs * 0.15
+            avail = r - l
+            if avail < fs * 2.5:
+                continue
+            chosen, used = [], 0.0
+            while True:
+                best = None
+                for ph in order:
+                    need = measure(ph) + (gap if chosen else 0)
+                    if used + need <= avail:
+                        best = (ph, need)
+                        break
+                if best is None:
+                    break
+                order.remove(best[0])
+                order.append(best[0])
+                chosen.append(best[0])
+                used += best[1]
+            if not chosen:
+                continue
+            total = sum(measure(p) for p in chosen)
+            n = len(chosen)
+            g = min((avail - total) / (n - 1), gap * 1.6) if n > 1 else 0
+            x = l + (avail - (total + g * (n - 1))) / 2
+            for p in chosen:
+                w = measure(p)
+                col = (255, rnd.randint(35, 90), rnd.randint(60, 105))
+                words.append((p, x + w / 2, y, col))
+                x += w + g
+        y += lh
+    return words
+
+
+# ---------- приложение ----------
+def mix(a, b, t):
+    return "#%02x%02x%02x" % tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+
+def hex_rgb(h):
+    return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+class App:
+    DURATION = 5.0   # сколько секунд сердце появляется
+    FADE = 0.6       # плавность появления одного слова
+
+    def __init__(self):
+        self.root = tk.Tk()
+        self.root.title("Love Heart")
+        self.root.configure(bg=BG)
+        try:
+            self.root.attributes("-fullscreen", True)
+        except Exception:
+            self.root.geometry("420x800")
+
+        self.root.update_idletasks()
+        sh = self.root.winfo_screenheight()
+        btn_font = tkfont.Font(family="sans-serif", size=-max(16, int(sh * 0.022)),
+                               weight="bold")
+        bar = tk.Frame(self.root, bg=BG)
+        bar.pack(side="bottom", fill="x")
+        tk.Button(bar, text="нажми 💗", command=self.play, font=btn_font,
+                  bg="#8a0f26", fg="white", activebackground="#ff2d4a",
+                  activeforeground="white", bd=0, relief="flat",
+                  pady=int(sh * 0.014)).pack(fill="x", padx=12, pady=10)
+
+        self.cv = tk.Canvas(self.root, bg=BG, highlightthickness=0)
+        self.cv.pack(side="top", fill="both", expand=True)
+        self.job = None
+        self.resize_job = None
+        self.size = (0, 0)
+        self.items = []
+        self.cv.bind("<Configure>", self.on_resize)
+
+    def on_resize(self, e):
+        if (e.width, e.height) == self.size:
+            return
+        self.size = (e.width, e.height)
+        if self.resize_job:
+            self.root.after_cancel(self.resize_job)
+        self.resize_job = self.root.after(150, self.build)
+
+    def build(self):
+        W, H = self.size
+        if W < 50 or H < 50:
+            return
+        if self.job:
+            self.root.after_cancel(self.job)
+            self.job = None
+        self.cv.delete("all")
+        fs = max(11, int(W / 32))
+        f = tkfont.Font(family="sans-serif", size=-fs, weight="bold")
+        words = layout(W, H, f.measure, fs)
+        self.items = []
+        for txt, x, y, col in words:
+            item = self.cv.create_text(x, y, text=txt, font=f, fill=BG, anchor="center")
+            self.items.append((item, x, col))
+        self.done = len(self.items)
+
+    def play(self):
+        if not self.items:
+            return
+        if self.job:
+            self.root.after_cancel(self.job)
+        for item, _, _ in self.items:
+            self.cv.itemconfig(item, fill=BG)
+        self.seq = sorted(self.items, key=lambda it: it[1], reverse=True)
+        self.n = len(self.seq)
+        self.t0 = time.time()
+        self.first = 0       # первое слово, которое ещё не закончило появляться
+        self.job = self.root.after(0, self.tick)
+
+    def tick(self):
+        el = time.time() - self.t0
+        per = self.DURATION / self.n
+        started = min(self.n, int(el / per) + 1)
+        for i in range(self.first, started):
+            item, _, col = self.seq[i]
+            a = (el - i * per) / self.FADE
+            if a >= 1:
+                self.cv.itemconfig(item, fill="#%02x%02x%02x" % col)
+                if i == self.first:
+                    self.first += 1
+            elif a > 0:
+                if a < 0.35:
+                    c = mix(hex_rgb(BG), FLASH, a / 0.35)
+                else:
+                    c = mix(FLASH, col, (a - 0.35) / 0.65)
+                self.cv.itemconfig(item, fill=c)
+        if self.first < self.n:
+            self.job = self.root.after(25, self.tick)
+        else:
+            self.job = None
+
+    def run(self):
+        self.root.mainloop()
+
+
+if __name__ == "__main__":
+    App().run()
+                        
